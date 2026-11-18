@@ -1,4 +1,5 @@
 build/
 install/
 log/
-frames_*
+frames_*__pycache__/
+.pytest_cache/
