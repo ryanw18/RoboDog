@@ -1,0 +1,25 @@
+# DYNAMIXEL XM430-W210 (TurtleBot3 Waffle wheel servo), wheel-side datasheet values @ 12 V.
+# If you change v_supply/stall_*/no_load_rpm, update <damping> on both wheel joints in
+# house_simulation/models/robodog/model.sdf to Kt*Ke/R (the node logs this value at startup).
+motor_driver:
+  ros__parameters:
+    use_sim_time: true
+    rate_hz: 200.0
+    wheel_separation: 0.287
+    wheel_radius: 0.033
+    v_supply: 12.0
+    stall_torque: 3.0
+    stall_current: 2.3
+    no_load_rpm: 77.0
+    kp: 0.5     # V/(rad/s). P-only loop goes unstable near kp ~ 2.0 at 200 Hz (see test_dc_motor.py)
+    ki: 10.0    # V/rad
+    cmd_timeout_s: 0.5
+    model_name: robodog
+
+wheel_odometry:
+  ros__parameters:
+    use_sim_time: true
+    wheel_separation: 0.287
+    wheel_radius: 0.033
+    odom_frame: odom
+    base_frame: base_footprint

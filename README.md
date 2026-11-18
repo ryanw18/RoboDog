@@ -88,3 +88,27 @@ source /opt/ros/jazzy/setup.bash
 
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 ```
+
+## Motor model (branch `motor-model`)
+
+The robot is now `model://robodog` (in `house_simulation/models/robodog`): the TurtleBot3 Waffle
+with the kinematic `DiffDrive` plugin replaced by torque-actuated wheels (`ApplyJointForce`).
+Teleop and SLAM work the same way as before; the launch file starts two extra nodes:
+
+| Node | In | Out |
+|---|---|---|
+| `motor_driver` | `/cmd_vel`, `/joint_states` | wheel torques → Gazebo, `/motor_state` |
+| `wheel_odometry` | `/joint_states` | `/odom` (encoder odometry, replaces DiffDrive's) |
+
+`/motor_state` (`Float64MultiArray`), per wheel, left then right:
+`[voltage_V, current_A, speed_rad_s, torque_Nm, speed_ref_rad_s]`. This is the input for the
+handle-force disturbance observer.
+
+Motor = DYNAMIXEL XM430-W210 @ 12 V (stall 3.0 N·m / 2.3 A, 77 rpm no-load). The back-EMF term
+is applied by the physics engine as wheel-joint `<damping>` (0.372 N·m·s/rad), not by the node.
+See `robodog_control/dc_motor.py` for why. **If you change the motor parameters, update that
+damping value too**; `motor_driver` logs the required value at startup.
+
+Offline tests (no ROS needed): `cd ros2_ws/src/robodog_control && python3 -m pytest test -q`
+
+Watch it live: `ros2 topic echo /motor_state` while driving with teleop.
