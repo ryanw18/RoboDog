@@ -113,6 +113,34 @@ Offline tests (no ROS needed): `cd ros2_ws/src/robodog_control && python3 -m pyt
 
 Watch it live: `ros2 topic echo /motor_state` while driving with teleop.
 
+## Handle and test pulls
+
+The robot is ballasted to **35 lb** (15.9 kg) and has an orange guide handle that leans
+back 60° from the floor, with its grip 0.75 m up and 0.56 m behind the axle. The handle is visual only (no collision, no mass) and hidden from the
+LiDAR, so it can't show up as an obstacle.
+
+`handle_pull` applies a scripted force at the grip through Gazebo's `ApplyLinkWrench`
+and publishes what it applied on `/handle_force_true` (`WrenchStamped`, base_link frame:
+force at the grip, torque about the base origin). That's the ground truth for the
+handle-force observer.
+
+```
+# sim (or navigation.launch.py) running, then in another terminal:
+ros2 launch robodog_control handle_pull.launch.py profile:=step magnitude:=5.0
+```
+
+| profile | what it does | knobs |
+|---|---|---|
+| `step` | 0 → `magnitude`, hold, release | `angle_deg` |
+| `ramp` | linear rise to `magnitude` | `ramp_time` |
+| `sine` | 0 ↔ `magnitude` | `freq_hz` |
+| `ou` | random pull (Ornstein-Uhlenbeck) around `magnitude`, ±45° around straight back | `seed` |
+
+Every profile waits `t_start` (2 s) and releases after `duration` (10 s); `duration:=0`
+never releases. `angle_deg` is measured from straight back, + = robot's left. Pulls are
+capped at 15 N: the robot tips over at about 23 N pulled straight back (13 N forward).
+Ctrl-C clears the force.
+
 ## Autonomous Navigation (Nav2 + AMCL)
 
 The robot localizes with AMCL (2D LiDAR) against a global map of the empty

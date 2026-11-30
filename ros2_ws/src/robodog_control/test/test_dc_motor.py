@@ -14,7 +14,8 @@ WHEEL_R = 0.033
 # Straight-line equivalent inertia seen by ONE wheel: half the robot mass
 # reflected through the wheel radius, plus the wheel's own izz.
 # (No reflected rotor inertia yet; see the README for why that's an open question.)
-J_WHEEL = 0.9 * WHEEL_R**2 + 2.07e-5
+ROBOT_MASS = 35 * 0.45359237     # [kg] ballasted to 35 lb (model.sdf)
+J_WHEEL = ROBOT_MASS / 2 * WHEEL_R**2 + 2.07e-5
 
 
 def test_datasheet_consistency():

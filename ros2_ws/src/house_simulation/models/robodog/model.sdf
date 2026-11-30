@@ -3,21 +3,36 @@
   <model name="robodog">
   <pose>0.0 0.0 0.0 0.0 0.0 0.0</pose>
 
-    <link name="base_footprint"/>
+    <!-- A link with no <inertial> gets the SDF default: 1 kg and 1 kg*m^2 about
+         every axis. The stock TB3 model has three such links (base_footprint,
+         imu_link, camera_link), which quietly added 3 kg and ~40x the real yaw
+         inertia once the wheels became torque-driven. Each frame-only link now
+         gets an explicit, negligible inertial. -->
+    <link name="base_footprint">
+      <inertial>
+        <mass>0.001</mass>
+        <inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia>
+      </inertial>
+    </link>
 
     <link name="base_link">
 
+      <!-- Ballasted so the whole robot is 35 lb (15.876 kg); the other links add
+           0.354 kg. A real guide robot is far heavier than a stock TurtleBot3
+           (~1.7 kg), which tips over from a ~2 N pull at handle height.
+           Inertia: uniform solid box matching base_collision. Center of mass kept
+           at the stock TB3 location. -->
       <inertial>
         <pose>-0.064 0 0.048 0 0 0</pose>
         <inertia>
-          <ixx>4.2111447e-02</ixx>
+          <ixx>1.010801e-01</ixx>
           <ixy>0</ixy>
           <ixz>0</ixz>
-          <iyy>4.2111447e-02</iyy>
+          <iyy>1.010801e-01</iyy>
           <iyz>0</iyz>
-          <izz>7.5254874e-02</izz>
+          <izz>1.816689e-01</izz>
         </inertia>
-        <mass>1.3729096e+00</mass>
+        <mass>15.5217</mass>
       </inertial>
 
       <collision name="base_collision">
@@ -42,9 +57,50 @@
           <diffuse>0.3 0.3 0.3 1.0</diffuse>
         </material>
       </visual>
+
+      <!-- Guide handle: visual only (no collision, no mass), so it changes nothing
+           in the physics. The post leans back 60 deg from the floor (30 deg from
+           vertical) toward the user, from the top of the base at (-0.18, 0, 0.095)
+           to the grip center at (-0.5582, 0, 0.75). The handle_pull node applies
+           the handle force as an equivalent wrench acting at that grip point;
+           keep handle_pull's grip_xyz in sync if you move it.
+           visibility_flags 0x10000 + the LiDAR's visibility_mask (all bits except
+           0x10000) hide it from the LiDAR, which would otherwise see the post as
+           an obstacle right next to the robot. The GUI still draws it. -->
+      <visual name="handle_post_visual">
+        <pose>-0.3691 0 0.4225 0 -0.5236 0</pose>
+        <geometry>
+          <box>
+            <size>0.025 0.025 0.7563</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.9 0.45 0.05 1.0</ambient>
+          <diffuse>0.9 0.45 0.05 1.0</diffuse>
+        </material>
+        <visibility_flags>65536</visibility_flags>
+      </visual>
+
+      <visual name="handle_grip_visual">
+        <pose>-0.5582 0 0.75 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.035 0.22 0.035</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.9 0.45 0.05 1.0</ambient>
+          <diffuse>0.9 0.45 0.05 1.0</diffuse>
+        </material>
+        <visibility_flags>65536</visibility_flags>
+      </visual>
     </link>
 
     <link name="imu_link">
+      <inertial>
+        <mass>0.001</mass>
+        <inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia>
+      </inertial>
       <sensor name="tb3_imu" type="imu">
         <always_on>true</always_on>
         <update_rate>200</update_rate>
@@ -158,6 +214,8 @@
             <mean>0.0</mean>
             <stddev>0.01</stddev>
           </noise>
+          <!-- Ignore visuals flagged 0x10000 (the guide handle) -->
+          <visibility_mask>4294901759</visibility_mask>
         </lidar>
       </sensor>
     </link>
@@ -306,6 +364,7 @@
           </sphere>
         </geometry>
         <surface>
+          <friction><ode><mu>0</mu><mu2>0</mu2></ode></friction>
           <contact>
             <ode>
               <soft_cfm>0</soft_cfm>
@@ -340,6 +399,7 @@
           </sphere>
         </geometry>
         <surface>
+          <friction><ode><mu>0</mu><mu2>0</mu2></ode></friction>
           <contact>
             <ode>
               <soft_cfm>0</soft_cfm>
@@ -354,7 +414,12 @@
       </collision>
     </link>
 
-    <link name="camera_link"/>
+    <link name="camera_link">
+      <inertial>
+        <mass>0.001</mass>
+        <inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia>
+      </inertial>
+    </link>
 
     <link name="camera_rgb_frame">
       <inertial>

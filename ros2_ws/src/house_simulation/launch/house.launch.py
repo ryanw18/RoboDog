@@ -51,6 +51,9 @@ def generate_launch_description():
             '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             '/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
             '/imu@sensor_msgs/msg/Imu[gz.msgs.IMU',
+            # Handle pull (handle_pull node -> ApplyLinkWrench system)
+            '/world/house/wrench/persistent@ros_gz_interfaces/msg/EntityWrench]gz.msgs.EntityWrench',
+            '/world/house/wrench/clear@ros_gz_interfaces/msg/Entity]gz.msgs.Entity',
             '/model/robodog/joint/wheel_left_joint/cmd_force@std_msgs/msg/Float64]gz.msgs.Double',
             '/model/robodog/joint/wheel_right_joint/cmd_force@std_msgs/msg/Float64]gz.msgs.Double',
         ],
