@@ -5,7 +5,9 @@ from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch import LaunchDescription
-from launch.actions import ExecuteProcess, AppendEnvironmentVariable
+from launch.actions import (AppendEnvironmentVariable, DeclareLaunchArgument,
+                            ExecuteProcess)
+from launch.conditions import IfCondition, UnlessCondition
 from launch_ros.actions import Node
 
 
@@ -13,6 +15,8 @@ def generate_launch_description():
 
     pkg_dir = get_package_share_directory('house_simulation')
     world_file = os.path.join(pkg_dir, 'worlds', 'house.sdf')
+
+    gui = LaunchConfiguration('gui')
 
     # Lets gz find model://robodog (meshes still come from turtlebot3_common
     # via the GZ_SIM_RESOURCE_PATH set in the README)
@@ -23,22 +27,30 @@ def generate_launch_description():
         get_package_share_directory('robodog_control'), 'config', 'motor_params.yaml')
 
     gazebo = ExecuteProcess(
-        cmd=[
-            'gz', 'sim',
-            '-r',
-            world_file
-        ],
-        output='screen'
+        cmd=['gz', 'sim', '-r', world_file],
+        output='screen',
+        condition=IfCondition(gui)
     )
 
-    bridge = ExecuteProcess(
-        cmd=[
-            'ros2', 'run', 'ros_gz_bridge', 'parameter_bridge',
-            # /cmd_vel and /odom are no longer bridged: motor_driver consumes
-            # /cmd_vel and wheel_odometry publishes /odom on the ROS side.
+    # Server only (no Gazebo window), e.g. for headless testing: gui:=false
+    gazebo_headless = ExecuteProcess(
+        cmd=['gz', 'sim', '-r', '-s', world_file],
+        output='screen',
+        condition=UnlessCondition(gui)
+    )
+
+    # Started as a Node (not `ros2 run` in ExecuteProcess) so that stopping the
+    # launch also stops the bridge; an orphaned bridge double-publishes /clock.
+    # /cmd_vel and /odom are not bridged: motor_driver consumes /cmd_vel and
+    # wheel_odometry publishes /odom on the ROS side.
+    bridge = Node(
+        package='ros_gz_bridge',
+        executable='parameter_bridge',
+        arguments=[
             '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
             '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             '/joint_states@sensor_msgs/msg/JointState[gz.msgs.Model',
+            '/imu@sensor_msgs/msg/Imu[gz.msgs.IMU',
             '/model/robodog/joint/wheel_left_joint/cmd_force@std_msgs/msg/Float64]gz.msgs.Double',
             '/model/robodog/joint/wheel_right_joint/cmd_force@std_msgs/msg/Float64]gz.msgs.Double',
         ],
@@ -68,8 +80,11 @@ def generate_launch_description():
         parameters=[motor_params], output='screen')
 
     return LaunchDescription([
+        DeclareLaunchArgument('gui', default_value='true',
+                              description='Open the Gazebo GUI'),
         model_path,
         gazebo,
+        gazebo_headless,
         bridge,
         robot_state_publisher,
         motor_driver,
