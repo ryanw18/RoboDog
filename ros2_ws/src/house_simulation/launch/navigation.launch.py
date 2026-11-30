@@ -1,0 +1,76 @@
+"""Autonomous navigation in the house world.
+
+Starts Gazebo + bridge (house.launch.py), the EKF (odom -> base_footprint),
+and Nav2 with map_server + AMCL (map -> odom) on the pre-built global map,
+plus RViz. Send goals with the "Nav2 Goal" tool in RViz.
+"""
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    pkg_dir = get_package_share_directory('house_simulation')
+    nav2_dir = get_package_share_directory('nav2_bringup')
+
+    use_sim_time = LaunchConfiguration('use_sim_time')
+    map_yaml = LaunchConfiguration('map')
+    params_file = LaunchConfiguration('params_file')
+    rviz = LaunchConfiguration('rviz')
+    gui = LaunchConfiguration('gui')
+
+    args = [
+        DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument(
+            'map', default_value=os.path.join(pkg_dir, 'maps', 'house.yaml'),
+            description='Global map (generated from worlds/house.sdf)'),
+        DeclareLaunchArgument(
+            'params_file', default_value=os.path.join(pkg_dir, 'config', 'nav2_params.yaml'),
+            description='Nav2 parameter file'),
+        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('gui', default_value='true', description='Open the Gazebo GUI'),
+    ]
+
+    simulation = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(pkg_dir, 'launch', 'house.launch.py')),
+        launch_arguments={'use_sim_time': use_sim_time, 'gui': gui}.items())
+
+    ekf = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_filter_node',
+        output='screen',
+        parameters=[os.path.join(pkg_dir, 'config', 'ekf.yaml'),
+                    {'use_sim_time': use_sim_time}])
+
+    # map_server + AMCL + planner/controller/BT navigator, all under one lifecycle manager.
+    nav2 = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(nav2_dir, 'launch', 'bringup_launch.py')),
+        launch_arguments={
+            'map': map_yaml,
+            'params_file': params_file,
+            'use_sim_time': use_sim_time,
+            'autostart': 'true',
+            'use_composition': 'False',
+        }.items())
+
+    rviz_node = Node(
+        package='rviz2',
+        executable='rviz2',
+        arguments=['-d', os.path.join(nav2_dir, 'rviz', 'nav2_default_view.rviz')],
+        parameters=[{'use_sim_time': use_sim_time}],
+        condition=IfCondition(rviz),
+        output='log')
+
+    return LaunchDescription(args + [
+        simulation,
+        ekf,
+        # Give Gazebo time to come up and start publishing /clock, /odom and /scan.
+        TimerAction(period=5.0, actions=[nav2, rviz_node]),
+    ])

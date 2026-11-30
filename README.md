@@ -112,3 +112,42 @@ damping value too**; `motor_driver` logs the required value at startup.
 Offline tests (no ROS needed): `cd ros2_ws/src/robodog_control && python3 -m pytest test -q`
 
 Watch it live: `ros2 topic echo /motor_state` while driving with teleop.
+
+## Autonomous Navigation (Nav2 + AMCL)
+
+The robot localizes with AMCL (2D LiDAR) against a global map of the empty
+floor plan and plans/drives with Nav2. One launch file starts everything:
+Gazebo + bridge, the EKF, map server, AMCL, Nav2 and RViz.
+
+```
+source /opt/ros/jazzy/setup.bash
+source ~/RoboDog/ros2_ws/install/setup.bash
+export TURTLEBOT3_MODEL=waffle
+
+ros2 launch house_simulation navigation.launch.py
+```
+
+AMCL starts at the robot's spawn pose in `house.sdf` (-3.1, 3.45), so no manual
+"2D Pose Estimate" is needed. Use **Nav2 Goal** in RViz to send the robot somewhere.
+
+Launch arguments:
+- `gui:=false`: run Gazebo without its window (server only)
+- `rviz:=false`: don't open RViz
+- `map:=<path/to/map.yaml>`: use a different global map
+- `params_file:=<path/to/nav2_params.yaml>`: use different Nav2 parameters
+
+TF chain: `map → odom` (AMCL) → `base_footprint` (EKF) → robot links (robot_state_publisher).
+
+### Global map
+
+`maps/house.yaml` / `house.pgm` are generated directly from the wall geometry in
+`worlds/house.sdf` (map frame = Gazebo world frame). If you change the walls, regenerate it:
+
+```
+cd ~/RoboDog/ros2_ws/src/house_simulation
+python3 scripts/generate_map_from_sdf.py worlds/house.sdf maps/house --seed -3.1 3.45
+cd ~/RoboDog/ros2_ws && colcon build --symlink-install
+```
+
+`--seed` must be a point inside the building; the reachable interior is marked free
+and everything outside is unknown.
