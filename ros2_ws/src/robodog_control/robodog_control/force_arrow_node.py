@@ -7,9 +7,14 @@
 
 Gazebo: Harmonic's marker manager has no arrow primitive, so each arrow is a
 cylinder + cone (see arrow_geom.py) sent to the GUI's /marker_array service at
-~10 Hz through the gz-transport Python bindings, placed in world coordinates from
-TF (map -> base_link with Nav2/AMCL; otherwise odom -> base_link plus the spawn
-pose). If the bindings aren't installed, only the RViz arrows are published.
+~10 Hz through the gz-transport Python bindings. The markers are parented to the
+robot's own base_link visual ("robodog::base_link"), so they ride on Gazebo's true
+pose: no localization, no drift. (A first version placed them in world coordinates
+from TF, and AMCL/odometry error made them wander off the handle.) If the bindings
+aren't installed, only the RViz arrows are published.
+
+Each input goes stale after input_timeout_s without messages (e.g. handle_pull was
+stopped), and its arrow disappears.
 
 RViz: visualization_msgs/MarkerArray on /handle_force_markers, frame base_link.
 """
@@ -22,9 +27,7 @@ from rclpy.node import Node
 from rclpy.time import Time
 from geometry_msgs.msg import Point, WrenchStamped
 from visualization_msgs.msg import Marker, MarkerArray
-import tf2_ros
-
-from robodog_control.arrow_geom import arrow_parts, quat_mul, quat_rotate
+from robodog_control.arrow_geom import arrow_parts
 
 try:
     from gz.transport13 import Node as GzNode
@@ -48,7 +51,9 @@ class ForceArrows(Node):
             ('head_length', 0.07),
             ('est_offset_z', 0.08),               # blue arrow drawn this far above the red one
             ('gz_rate_hz', 10.0),
-            ('spawn_xyz_yaw', [-3.1, 3.45, 0.01, 0.0]),   # odom frame origin in the world
+            ('gz_parent', 'robodog::base_link'),  # Gazebo visual the arrows ride on
+            ('input_timeout_s', 0.3),
+            ('min_force', 0.2),                   # [N] hide arrows below this
             ('show_estimate', True),
         ])
         g = {x.name: x.value for x in p}
@@ -57,18 +62,19 @@ class ForceArrows(Node):
         self.d = g['shaft_diameter']
         self.head = g['head_length']
         self.dz = g['est_offset_z']
-        self.spawn = g['spawn_xyz_yaw']
+        self.gz_parent = g['gz_parent']
+        self.timeout = g['input_timeout_s']
+        self.f_min = g['min_force']
         self.show_est = g['show_estimate']
         self.f_true = (0.0, 0.0, 0.0)
         self.f_est = 0.0
+        self.t_true = self.t_est = None
+        self.gz_shown = set()          # marker ids currently drawn in Gazebo
 
         self.create_subscription(WrenchStamped, '/handle_force_true', self.on_true, 10)
         self.create_subscription(WrenchStamped, '/handle_force_est', self.on_est, 10)
         self.rviz_pub = self.create_publisher(MarkerArray, '/handle_force_markers', 10)
         self.create_timer(0.05, self.publish_rviz)
-
-        self.tf_buf = tf2_ros.Buffer()
-        self.tf_listener = tf2_ros.TransformListener(self.tf_buf, self)
 
         if HAVE_GZ:
             self.gz = GzNode()
@@ -84,16 +90,28 @@ class ForceArrows(Node):
     def on_true(self, msg):
         f = msg.wrench.force
         self.f_true = (f.x, f.y, f.z)
+        self.t_true = self.get_clock().now()
 
     def on_est(self, msg):
         self.f_est = msg.wrench.force.x
+        self.t_est = self.get_clock().now()
+
+    def fresh(self, t):
+        return t is not None and \
+            (self.get_clock().now() - t).nanoseconds * 1e-9 <= self.timeout
 
     def arrows_body(self):
-        """[(name, start, vector)] in the base_link frame."""
-        out = [('true', self.grip, tuple(self.k * c for c in self.f_true))]
+        """[(name, start, vector)] in the base_link frame; zero vector = hide."""
+        ft = self.f_true if self.fresh(self.t_true) else (0.0, 0.0, 0.0)
+        if math.sqrt(sum(c * c for c in ft)) < self.f_min:
+            ft = (0.0, 0.0, 0.0)
+        out = [('true', self.grip, tuple(self.k * c for c in ft))]
         if self.show_est:
+            fe = self.f_est if self.fresh(self.t_est) else 0.0
+            if abs(fe) < self.f_min:
+                fe = 0.0
             start = (self.grip[0], self.grip[1], self.grip[2] + self.dz)
-            out.append(('est', start, (self.k * self.f_est, 0.0, 0.0)))
+            out.append(('est', start, (self.k * fe, 0.0, 0.0)))
         return out
 
     # ------------------------------------------------------------ RViz
@@ -119,41 +137,24 @@ class ForceArrows(Node):
         self.rviz_pub.publish(arr)
 
     # ------------------------------------------------------------ Gazebo
-    def base_in_world(self):
-        """(position, quaternion xyzw) of base_link in the Gazebo world, or None."""
-        for parent in ('map', 'odom'):
-            try:
-                t = self.tf_buf.lookup_transform(parent, 'base_link', Time())
-            except tf2_ros.TransformException:
-                continue
-            tr, r = t.transform.translation, t.transform.rotation
-            pos, q = (tr.x, tr.y, tr.z), (r.x, r.y, r.z, r.w)
-            if parent == 'odom':            # odom frame starts at the spawn pose
-                sx, sy, sz, syaw = self.spawn
-                c, s = math.cos(syaw), math.sin(syaw)
-                pos = (sx + c * pos[0] - s * pos[1], sy + s * pos[0] + c * pos[1], sz + pos[2])
-                qs = (0.0, 0.0, math.sin(syaw / 2), math.cos(syaw / 2))
-                q = quat_mul(qs, q)
-            return pos, q
-        return None
-
     def gz_markers(self):
-        pose = self.base_in_world()
-        if pose is None:
-            return None
-        pos, q = pose
         mv = GzMarkerV()
         for i, (name, start, vec) in enumerate(self.arrows_body()):
-            p0 = tuple(a + b for a, b in zip(pos, quat_rotate(q, start)))
-            parts = arrow_parts(p0, quat_rotate(q, vec), self.head)
+            parts = arrow_parts(start, vec, self.head)   # in base_link = parent frame
             for j, part in enumerate(('shaft', 'head')):
-                m = mv.marker.add()
-                m.ns, m.id = 'handle_force', 2 * i + j + 1
+                mid = 2 * i + j + 1
                 if parts is None:
-                    m.action = GzMarker.DELETE_MARKER
+                    if mid in self.gz_shown:          # delete once, not every tick
+                        m = mv.marker.add()
+                        m.ns, m.id, m.action = 'handle_force', mid, GzMarker.DELETE_MARKER
+                        self.gz_shown.discard(mid)
                     continue
+                self.gz_shown.add(mid)
+                m = mv.marker.add()
+                m.ns, m.id = 'handle_force', mid
                 center, height = parts[part]
                 m.action = GzMarker.ADD_MODIFY
+                m.parent = self.gz_parent
                 m.type = GzMarker.CYLINDER if part == 'shaft' else GzMarker.CONE
                 m.pose.position.x, m.pose.position.y, m.pose.position.z = center
                 (m.pose.orientation.x, m.pose.orientation.y,
@@ -169,10 +170,7 @@ class ForceArrows(Node):
         warned = False
         while not self.stop.wait(self.gz_period):
             mv = self.gz_markers()
-            if mv is None:
-                if not warned:
-                    self.get_logger().warn('no TF map/odom -> base_link yet; waiting to draw in Gazebo')
-                    warned = True
+            if not len(mv.marker):
                 continue
             try:
                 self.gz.request('/marker_array', mv, GzMarkerV, GzBoolean, 200)
