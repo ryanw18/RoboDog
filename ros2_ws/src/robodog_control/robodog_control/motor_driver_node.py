@@ -27,7 +27,7 @@ from std_msgs.msg import Float64, Float64MultiArray, MultiArrayDimension
 from robodog_control.dc_motor import MotorParams, SpeedPI, diff_drive_ik
 
 JOINTS = ('wheel_left_joint', 'wheel_right_joint')
-# /motor_state layout, per wheel, left first:
+# /motor_state layout, per wheel, left first, then one trailing element = sim time [s]:
 FIELDS = ('voltage_V', 'current_A', 'speed_rad_s', 'torque_Nm', 'speed_ref_rad_s')
 
 
@@ -127,6 +127,7 @@ class MotorDriver(Node):
             self.torque_pubs[k].publish(Float64(data=tau))
             i = self.motor.current(v, self.w_meas[k])
             state += [v, i, self.w_meas[k], self.motor.Kt * i, self.w_ref[k]]
+        state.append(now.nanoseconds * 1e-9)   # sim time [s]: /motor_state has no header
 
         msg = Float64MultiArray(data=state)
         msg.layout.dim = [

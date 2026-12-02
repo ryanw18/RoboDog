@@ -7,7 +7,7 @@ out=~/RoboDog/bags/$name
 if [ -e "$out" ]; then echo "rec.sh: $out exists, delete it first"; exit 1; fi
 mkdir -p ~/RoboDog/bags
 # stdin from /dev/null: with job control, a background job that touches the terminal gets stopped
-ros2 bag record -o "$out" --topics /motor_state /handle_force_true /odom /cmd_vel /joint_states < /dev/null &
+ros2 bag record -o "$out" --topics /motor_state /handle_force_true /handle_force_est /admittance_state /cmd_vel /cmd_vel_nav_safe /odom < /dev/null &
 bag=$!
 stop_bag() {
   kill -INT "$bag" 2>/dev/null

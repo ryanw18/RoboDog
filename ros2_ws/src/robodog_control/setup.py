@@ -23,6 +23,8 @@ setup(
             'motor_driver = robodog_control.motor_driver_node:main',
             'wheel_odometry = robodog_control.wheel_odometry_node:main',
             'handle_pull = robodog_control.handle_pull_node:main',
+            'dob = robodog_control.dob_node:main',
+            'admittance = robodog_control.admittance_node:main',
         ],
     },
 )

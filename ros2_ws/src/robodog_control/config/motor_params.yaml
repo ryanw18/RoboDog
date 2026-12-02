@@ -23,3 +23,27 @@ wheel_odometry:
     wheel_radius: 0.033
     odom_frame: odom
     base_frame: base_footprint
+
+# Handle-force disturbance observer (dob_node). J and b: identify from no-pull
+# driving bags (tools/analyze_bags.py), don't trust the SDF masses.
+dob:
+  ros__parameters:
+    use_sim_time: true
+    J: 8.7e-3          # [kg m^2] equivalent inertia per wheel (nominal Jw + m r^2/2)
+    b: 0.0             # [N m s/rad] extra friction per wheel (back-EMF is already in i)
+    g: 25.0            # [rad/s] observer bandwidth -> 40 ms time constant
+    stall_torque: 3.0
+    stall_current: 2.3
+    wheel_radius: 0.033
+    wheel_separation: 0.287
+
+# Admittance controller (admittance_node): M dv/dt + B v = B v_nav + F_hat
+admittance:
+  ros__parameters:
+    use_sim_time: true
+    M: 25.0            # [kg]    -> tau = M/B = 0.5 s
+    B: 50.0            # [N s/m] -> full stop at a 10 N pull when v_nav = 0.2 m/s
+    f_deadband: 1.0    # [N] ignore estimates smaller than this
+    rate_hz: 50.0
+    v_nav_const: -1.0  # >= 0: drive straight at this speed and ignore Nav2
+    nav_topic: /cmd_vel_nav_safe
