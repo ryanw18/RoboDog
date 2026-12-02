@@ -4,6 +4,9 @@
     ros2 launch robodog_control handle_pull.launch.py profile:=ramp magnitude:=10.0 ramp_time:=5.0
     ros2 launch robodog_control handle_pull.launch.py profile:=sine magnitude:=8.0 freq_hz:=1.0
     ros2 launch robodog_control handle_pull.launch.py profile:=ou magnitude:=6.0 seed:=3 duration:=60.0
+    # realistic walking pull: ~5 N +/- 1 N, within 20 deg of straight back, fades in over 2 s
+    ros2 launch robodog_control handle_pull.launch.py profile:=ou magnitude:=5.0 ou_sigma:=1.0 \
+        ou_angle_sigma_deg:=8.0 ou_angle_max_deg:=20.0 max_force:=8.0 ou_onset_s:=2.0 duration:=0.0
 
 Times are seconds after this node starts (sim time). Anything not exposed here:
 ros2 run robodog_control handle_pull --ros-args -p use_sim_time:=true -p <name>:=<value>
@@ -24,6 +27,12 @@ ARGS = {  # name: (default, type, description)
     'ramp_time': ('5.0', float, '[s] ramp profile rise time'),
     'freq_hz': ('0.5', float, '[Hz] sine profile'),
     'seed': ('0', int, 'OU random seed (same seed = same pull)'),
+    'max_force': ('15.0', float, '[N] hard cap on the pull magnitude'),
+    'ou_theta': ('0.5', float, '[1/s] OU spring back to the mean (1/theta = memory time)'),
+    'ou_sigma': ('2.0', float, '[N/sqrt(s)] OU magnitude noise; spread = sigma/sqrt(2 theta)'),
+    'ou_angle_sigma_deg': ('15.0', float, '[deg/sqrt(s)] OU direction noise'),
+    'ou_angle_max_deg': ('45.0', float, '[deg] OU direction cap either side of straight back'),
+    'ou_onset_s': ('0.0', float, '[s] OU fade-in time'),
     'inject': ('wheels', str, "wheels (motor_driver wheel load) | wrench (Gazebo link wrench)"),
 }
 

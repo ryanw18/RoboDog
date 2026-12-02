@@ -137,3 +137,20 @@ def test_default_cap_cannot_tip_the_robot():
     f_tip_back = W * (x_com - (-0.177)) / h
     assert tot == pytest.approx(35 * 0.45359237, rel=1e-3)
     assert PullParams().max_force < 0.75 * f_tip_back
+
+
+def test_ou_realistic_settings_stay_in_bounds():
+    p = PullParams(profile='ou', magnitude=5.0, ou_sigma=1.0, ou_angle_sigma_deg=8.0,
+                   ou_angle_max_deg=20.0, max_force=8.0, ou_onset_s=2.0, t_start=0.0,
+                   duration=0.0, seed=1)
+    prof = PullProfile(p)
+    mags, angs = [], []
+    for k in range(int(300 / 0.02)):
+        m, a = prof.sample(k * 0.02)
+        mags.append(m); angs.append(a)
+    assert mags[50] < 5.0 * 0.6                     # 1 s in: still fading in
+    assert max(mags) <= 8.0 and max(abs(a) for a in angs) <= 20.0
+    late = mags[200:]
+    mean = sum(late) / len(late)
+    std = (sum((x - mean) ** 2 for x in late) / len(late)) ** 0.5
+    assert abs(mean - 5.0) < 0.4 and 0.6 < std < 1.4  # spread ~ sigma/sqrt(2 theta) = 1 N

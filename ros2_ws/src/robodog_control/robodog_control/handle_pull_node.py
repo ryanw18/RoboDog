@@ -59,7 +59,8 @@ class HandlePull(Node):
             ('freq_hz', d.freq_hz), ('max_force', d.max_force),
             ('ou_theta', d.ou_theta), ('ou_sigma', d.ou_sigma),
             ('ou_angle_sigma_deg', d.ou_angle_sigma_deg),
-            ('ou_angle_max_deg', d.ou_angle_max_deg), ('seed', d.seed),
+            ('ou_angle_max_deg', d.ou_angle_max_deg), ('ou_onset_s', d.ou_onset_s),
+            ('seed', d.seed),
             ('rate_hz', 50.0),
             ('grip_xyz', [-0.5582, 0.0, 0.75]),   # must match the handle in model.sdf
             ('world_name', 'house'),
