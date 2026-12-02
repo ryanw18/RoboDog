@@ -141,6 +141,40 @@ never releases. `angle_deg` is measured from straight back, + = robot's left. Pu
 capped at 15 N: the robot tips over at about 23 N pulled straight back (13 N forward).
 Ctrl-C clears the force.
 
+## Handle-force control (DOB + admittance)
+
+The handle pull is applied as the equivalent load torque on each wheel joint
+(`handle_pull` default `inject:=wheels`). Gazebo's link-wrench path acts ~19x too
+strong on this model (wheel/ground contact transmits ~5 % of wheel torque), so
+it is not used. `/motor_state` never contains the load: the observer has to find
+it in current and wheel speed, like on hardware.
+
+| Node | In | Out |
+|---|---|---|
+| `dob` | `/motor_state` | `/handle_force_est` (`WrenchStamped`, same convention as `/handle_force_true`) |
+| `admittance` | Nav2 on `/cmd_vel_nav_safe` (or a fixed speed), `/handle_force_est` | `/cmd_vel`, `/admittance_state` |
+
+Math: `robodog_control/dob.py` and `admittance.py` (pure Python, tested in
+`test/test_dob_admittance.py`). Parameters: `config/motor_params.yaml`
+(`dob:` J, b, g and `admittance:` M, B, deadband). **Identify J and b** from
+no-pull driving bags with `tools/analyze_bags.py` (runs without ROS:
+`pip install rosbags numpy matplotlib`).
+
+```
+# straight-line test (sim from house.launch.py running): drive 0.15 m/s, 5 N pull at t=3 s
+ros2 launch robodog_control admittance_test.launch.py magnitude:=5.0
+# put the robot back at the spawn between runs (3 m of clear floor ahead)
+gz service -s /world/house/set_pose --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean \
+  --timeout 2000 --req 'name: "robodog", position: {x: -3.1, y: 3.45, z: 0.01}, orientation: {w: 1}'
+
+# with Nav2: the collision monitor feeds the admittance node instead of the motors
+ros2 launch house_simulation navigation.launch.py admittance:=true
+ros2 launch robodog_control handle_pull.launch.py profile:=step magnitude:=6.0   # while driving
+
+# record anything: tools/rec.sh NAME SECONDS -- command ...
+tools/rec.sh adm_step5 16 -- ros2 launch robodog_control admittance_test.launch.py
+```
+
 ## Autonomous Navigation (Nav2 + AMCL)
 
 The robot localizes with AMCL (2D LiDAR) against a global map of the empty
