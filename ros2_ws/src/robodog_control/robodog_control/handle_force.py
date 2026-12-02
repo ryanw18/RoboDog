@@ -47,6 +47,7 @@ class PullParams:
     ou_sigma: float = 2.0       # [N/sqrt(s)] magnitude noise intensity
     ou_angle_sigma_deg: float = 15.0   # [deg/sqrt(s)] direction noise intensity
     ou_angle_max_deg: float = 45.0     # [deg] direction cap either side of straight back
+    ou_onset_s: float = 0.0     # [s] OU only: fade the pull in over this long (0 = step on)
     seed: int = 0               # same seed -> same random pull, so runs are repeatable
 
 
@@ -115,7 +116,8 @@ class PullProfile:
             # 0 -> magnitude -> 0, never negative (a handle can't push via a pull)
             mag = p.magnitude * 0.5 * (1.0 - math.cos(2.0 * math.pi * p.freq_hz * tau))
             ang = p.angle_deg
-        # 'ou': mag, ang already set above
+        elif p.ou_onset_s > 0.0:        # 'ou': mag, ang set above; optional fade-in
+            mag *= min(1.0, tau / p.ou_onset_s)
         mag = min(max(mag, 0.0), p.max_force)
         ang = min(max(ang, -p.ou_angle_max_deg), p.ou_angle_max_deg) \
             if p.profile == 'ou' else ang
