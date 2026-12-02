@@ -28,6 +28,9 @@ def nodes(context):
              parameters=[cfg, dob_over], output='screen', emulate_tty=True),
         Node(package='robodog_control', executable='admittance', name='admittance',
              parameters=[cfg, adm_over], output='screen', emulate_tty=True),
+        # red/blue 3D arrows for the true and estimated pull (Gazebo + RViz)
+        Node(package='robodog_control', executable='force_arrows', name='force_arrows',
+             parameters=[{'use_sim_time': True}], output='screen', emulate_tty=True),
     ]
 
 

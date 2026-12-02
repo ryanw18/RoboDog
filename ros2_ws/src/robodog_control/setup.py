@@ -25,6 +25,7 @@ setup(
             'handle_pull = robodog_control.handle_pull_node:main',
             'dob = robodog_control.dob_node:main',
             'admittance = robodog_control.admittance_node:main',
+            'force_arrows = robodog_control.force_arrow_node:main',
         ],
     },
 )
