@@ -5,3 +5,5 @@ frames_*__pycache__/
 .pytest_cache/
 __pycache__/
 .pytest_cache/
+bags/
+bags.tgz
