@@ -27,6 +27,7 @@ Run (sim already up):
 """
 
 import math
+import signal
 
 import time
 
@@ -159,12 +160,16 @@ def main():
     # Handle Ctrl-C ourselves: rclpy's default handler shuts the context down
     # first, and then we could no longer publish the clear, leaving a
     # persistent wrench pulling the robot until Gazebo restarts.
+    # Ctrl-C only sets a flag: a KeyboardInterrupt raised while rclpy is inside
+    # its C++ take_message() surfaces as a pybind11 RuntimeError traceback.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = HandlePull()
+    stop = []
+    signal.signal(signal.SIGINT, lambda *_: stop.append(True))
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))
     try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
+        while rclpy.ok() and not stop:
+            rclpy.spin_once(node, timeout_sec=0.1)
     finally:
         node.clear_all()
         time.sleep(0.3)               # give the bridge time to forward the clears

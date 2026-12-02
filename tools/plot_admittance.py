@@ -3,7 +3,7 @@
 speeds (Nav2 / commanded / measured), and check the steady speed during the pull
 against v = v_nav + F_used / B.
 
-    python3 tools/plot_admittance.py ~/RoboDog/bags/adm_step5 [more bags ...] [--B 50]
+    python3 tools/plot_admittance.py ~/RoboDog/bags/adm_step5 [more bags ...] [--B 40]
 """
 import argparse
 import pathlib
@@ -18,7 +18,7 @@ from analyze_bags import R_WHEEL, load_bag  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('bags', type=pathlib.Path, nargs='+')
-    ap.add_argument('--B', type=float, default=50.0)
+    ap.add_argument('--B', type=float, default=40.0, help='must match admittance B')
     args = ap.parse_args()
 
     import matplotlib
