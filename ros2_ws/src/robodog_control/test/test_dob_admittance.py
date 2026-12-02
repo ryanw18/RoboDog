@@ -87,3 +87,14 @@ def test_admittance_time_constant():
     for k in range(25):                        # 0.5 s = one time constant
         v, _, _ = a.update(0.2, 0.0, 0.0, 0.02)
     assert v == pytest.approx(0.2 * (1 - math.exp(-1)), rel=0.03)
+
+
+def test_stop_is_rate_limited():
+    a = Admittance(AdmittanceParams(M=25, B=50, f_deadband=1.0, a_stop=0.75))
+    for _ in range(500):
+        v, _, _ = a.update(0.15, 0.0, 0.0, 0.02)
+    v1, _, _ = a.update(0.0, 0.0, 0.0, 0.02)          # Nav2 stops instantly
+    assert v1 == pytest.approx(0.15 - 0.75 * 0.02)
+    for _ in range(20):
+        v, _, _ = a.update(0.0, 0.0, 0.0, 0.02)
+    assert v == 0.0                                    # stopped within 0.2 s

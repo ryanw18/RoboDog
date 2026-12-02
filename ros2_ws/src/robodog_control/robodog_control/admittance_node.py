@@ -23,7 +23,7 @@ class AdmittanceNode(Node):
         super().__init__('admittance')
         d = AdmittanceParams()
         p = self.declare_parameters('', [
-            ('M', d.M), ('B', d.B), ('f_deadband', d.f_deadband),
+            ('M', d.M), ('B', d.B), ('f_deadband', d.f_deadband), ('a_stop', d.a_stop),
             ('rate_hz', 50.0),
             ('v_nav_const', -1.0),        # >= 0: drive straight at this speed, ignore Nav2
             ('straight_time', 12.0),      # [s] straight mode only: then v_nav -> 0 (walls!)
@@ -31,7 +31,8 @@ class AdmittanceNode(Node):
             ('input_timeout_s', 0.5),
         ])
         g = {x.name: x.value for x in p}
-        self.ctrl = Admittance(AdmittanceParams(M=g['M'], B=g['B'], f_deadband=g['f_deadband']))
+        self.ctrl = Admittance(AdmittanceParams(M=g['M'], B=g['B'], f_deadband=g['f_deadband'],
+                                                a_stop=g['a_stop']))
         self.v_const = g['v_nav_const']
         self.straight_time = g['straight_time']
         self.t_start = None
