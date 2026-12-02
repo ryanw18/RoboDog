@@ -24,6 +24,7 @@ ARGS = {  # name: (default, type, description)
     'ramp_time': ('5.0', float, '[s] ramp profile rise time'),
     'freq_hz': ('0.5', float, '[Hz] sine profile'),
     'seed': ('0', int, 'OU random seed (same seed = same pull)'),
+    'inject': ('wheels', str, "wheels (motor_driver wheel load) | wrench (Gazebo link wrench)"),
 }
 
 

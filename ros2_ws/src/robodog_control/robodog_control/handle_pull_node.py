@@ -65,6 +65,8 @@ class HandlePull(Node):
             ('model_name', 'robodog'),
             ('spawn_yaw', 0.0),                  # world yaw of the odom frame
             ('resend_tol', 0.005),               # [N, N*m] skip resends smaller than this
+            ('inject', 'wheels'),                # 'wheels': motor_driver applies it as wheel
+                                                 # load; 'wrench': Gazebo ApplyLinkWrench
         ])
         g = {x.name: x.value for x in p}
         if g['profile'] not in PROFILES:
@@ -74,6 +76,9 @@ class HandlePull(Node):
         self.grip = tuple(g['grip_xyz'])
         self.spawn_yaw = g['spawn_yaw']
         self.tol = g['resend_tol']
+        if g['inject'] not in ('wheels', 'wrench'):
+            raise ValueError("inject must be 'wheels' or 'wrench'")
+        self.use_wrench = g['inject'] == 'wrench'
         self.links = [f'{g["model_name"]}::{name}' for name in LINKS]
 
         world = g['world_name']
@@ -91,7 +96,8 @@ class HandlePull(Node):
         self.get_logger().info(
             f'profile={self.params.profile} magnitude={self.params.magnitude} N '
             f'angle={self.params.angle_deg} deg t_start={self.params.t_start} s '
-            f'duration={self.params.duration} s grip={self.grip}')
+            f'duration={self.params.duration} s grip={self.grip} '
+            f'inject={"wrench" if self.use_wrench else "wheels"}')
 
     def on_odom(self, msg: Odometry):
         self.yaw_odom = yaw_from_quat(msg.pose.pose.orientation)
@@ -132,7 +138,8 @@ class HandlePull(Node):
         f_w, tau_w = world_wrench_at_origin(f_body, self.grip, yaw)
 
         cur = f_w + tau_w
-        if self.last_sent is None or max(abs(a - b) for a, b in zip(cur, self.last_sent)) > self.tol:
+        if self.use_wrench and (self.last_sent is None or
+                               max(abs(a - b) for a, b in zip(cur, self.last_sent)) > self.tol):
             self.send(f_w, tau_w)
 
         f_b, tau_b = body_wrench_at_origin(f_body, self.grip)
