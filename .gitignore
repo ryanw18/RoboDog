@@ -1,8 +1,7 @@
 build/
 install/
 log/
-frames_*__pycache__/
-.pytest_cache/
+frames_*
 __pycache__/
 .pytest_cache/
 bags/
