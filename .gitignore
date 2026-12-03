@@ -1,9 +1,8 @@
 build/
 install/
 log/
-frames_*__pycache__/
+frames_*
 .pytest_cache/
-__pycache__/
 .pytest_cache/
 bags/
 bags.tgz
