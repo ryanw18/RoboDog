@@ -1,0 +1,50 @@
+# DYNAMIXEL XM430-W210 (TurtleBot3 Waffle wheel servo), wheel-side datasheet values @ 12 V.
+# If you change v_supply/stall_*/no_load_rpm, update <damping> on both wheel joints in
+# house_simulation/models/robodog/model.sdf to Kt*Ke/R (the node logs this value at startup).
+motor_driver:
+  ros__parameters:
+    use_sim_time: true
+    rate_hz: 200.0
+    wheel_separation: 0.287
+    wheel_radius: 0.033
+    v_supply: 12.0
+    stall_torque: 3.0
+    stall_current: 2.3
+    no_load_rpm: 77.0
+    kp: 0.5     # V/(rad/s). P-only loop goes unstable near kp ~ 2.0 at 200 Hz (see test_dc_motor.py)
+    ki: 10.0    # V/rad
+    cmd_timeout_s: 0.5
+    model_name: robodog
+
+wheel_odometry:
+  ros__parameters:
+    use_sim_time: true
+    wheel_separation: 0.287
+    wheel_radius: 0.033
+    odom_frame: odom
+    base_frame: base_footprint
+
+# Handle-force disturbance observer (dob_node). J and b: identify from no-pull
+# driving bags (tools/analyze_bags.py), don't trust the SDF masses.
+dob:
+  ros__parameters:
+    use_sim_time: true
+    J: 0.157           # [kg m^2] fit 0.165 (19x nominal) from drive bags, biased 5% low (safe side)
+    b: 0.0             # [N m s/rad] extra friction per wheel (back-EMF is already in i)
+    g: 25.0            # [rad/s] observer bandwidth -> 40 ms time constant
+    stall_torque: 3.0
+    stall_current: 2.3
+    wheel_radius: 0.033
+    wheel_separation: 0.287
+
+# Admittance controller (admittance_node): M dv/dt + B v = B v_nav + F_hat
+admittance:
+  ros__parameters:
+    use_sim_time: true
+    M: 20.0            # [kg]    -> tau = M/B = 0.5 s
+    B: 40.0            # [N s/m] -> full stop at a 10 N pull from v_nav = 0.22 m/s
+    f_deadband: 1.0    # [N] ignore estimates smaller than this
+    a_stop: 0.75       # [m/s^2] max rate the speed ceiling falls when Nav2 slows/stops
+    rate_hz: 50.0
+    v_nav_const: -1.0  # >= 0: drive straight at this speed and ignore Nav2
+    nav_topic: /cmd_vel_nav_safe
