@@ -3,6 +3,11 @@
 Starts Gazebo + bridge (house.launch.py), the EKF (odom -> base_footprint),
 and Nav2 with map_server + AMCL (map -> odom) on the pre-built global map,
 plus RViz. Send goals with the "Nav2 Goal" tool in RViz.
+
+admittance:=true puts the handle-force controller between Nav2 and the motors:
+the collision monitor publishes on /cmd_vel_nav_safe instead of /cmd_vel, and
+robodog_control/force_control.launch.py (DOB + admittance) is started, which
+publishes the final /cmd_vel.
 """
 import os
 
@@ -11,8 +16,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from nav2_common.launch import RewrittenYaml
 
 
 def generate_launch_description():
@@ -24,6 +30,7 @@ def generate_launch_description():
     params_file = LaunchConfiguration('params_file')
     rviz = LaunchConfiguration('rviz')
     gui = LaunchConfiguration('gui')
+    admittance = LaunchConfiguration('admittance')
 
     args = [
         DeclareLaunchArgument('use_sim_time', default_value='true'),
@@ -35,7 +42,21 @@ def generate_launch_description():
             description='Nav2 parameter file'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('gui', default_value='true', description='Open the Gazebo GUI'),
+        DeclareLaunchArgument('admittance', default_value='false',
+                              description='Route Nav2 through the handle-force admittance controller'),
     ]
+
+    # Only collision_monitor has a cmd_vel_out_topic, so this rewrite touches nothing else.
+    nav2_params = RewrittenYaml(
+        source_file=params_file,
+        param_rewrites={'cmd_vel_out_topic': PythonExpression(
+            ["'cmd_vel_nav_safe' if '", admittance, "' == 'true' else 'cmd_vel'"])},
+        convert_types=True)
+
+    force_control = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(
+            get_package_share_directory('robodog_control'), 'launch', 'force_control.launch.py')),
+        condition=IfCondition(admittance))
 
     simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_dir, 'launch', 'house.launch.py')),
@@ -54,7 +75,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(os.path.join(nav2_dir, 'launch', 'bringup_launch.py')),
         launch_arguments={
             'map': map_yaml,
-            'params_file': params_file,
+            'params_file': nav2_params,
             'use_sim_time': use_sim_time,
             'autostart': 'true',
             'use_composition': 'False',
@@ -72,5 +93,5 @@ def generate_launch_description():
         simulation,
         ekf,
         # Give Gazebo time to come up and start publishing /clock, /odom and /scan.
-        TimerAction(period=5.0, actions=[nav2, rviz_node]),
+        TimerAction(period=5.0, actions=[nav2, rviz_node, force_control]),
     ])

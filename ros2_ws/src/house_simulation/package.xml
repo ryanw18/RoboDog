@@ -18,6 +18,9 @@
   <exec_depend>robot_localization</exec_depend>
   <exec_depend>turtlebot3_cartographer</exec_depend>
   <exec_depend>teleop_twist_keyboard</exec_depend>
+  <exec_depend>nav2_common</exec_depend>
+  <exec_depend>robodog_control</exec_depend>
+  <exec_depend>robodog_control</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>rviz2</exec_depend>
 
