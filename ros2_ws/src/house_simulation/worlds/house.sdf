@@ -23,6 +23,12 @@
             name="gz::sim::systems::Sensors">
             <render_engine>ogre2</render_engine>
         </plugin>
+        <!-- External forces on links (the handle pull). Topics:
+             /world/house/wrench/persistent, /world/house/wrench/clear -->
+        <plugin
+            filename="gz-sim-apply-link-wrench-system"
+            name="gz::sim::systems::ApplyLinkWrench">
+        </plugin>
 
 
 
@@ -400,8 +406,8 @@
 
 
         <include>
-            <uri>model://turtlebot3_waffle</uri>
-            <name>turtlebot3_waffle</name>
+            <uri>model://robodog</uri>
+            <name>robodog</name>
             <pose>-3.1 3.45 0.01 0 0 0</pose>
         </include>
         
