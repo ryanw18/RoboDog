@@ -31,8 +31,11 @@ def generate_launch_description():
     rviz = LaunchConfiguration('rviz')
     gui = LaunchConfiguration('gui')
     admittance = LaunchConfiguration('admittance')
+    world = LaunchConfiguration('world')
 
     args = [
+        DeclareLaunchArgument('world', default_value='house.sdf',
+                              description='World file inside worlds/'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument(
             'map', default_value=os.path.join(pkg_dir, 'maps', 'house.yaml'),
@@ -60,7 +63,7 @@ def generate_launch_description():
 
     simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_dir, 'launch', 'house.launch.py')),
-        launch_arguments={'use_sim_time': use_sim_time, 'gui': gui}.items())
+        launch_arguments={'use_sim_time': use_sim_time, 'gui': gui, 'world': world}.items())
 
     ekf = Node(
         package='robot_localization',
