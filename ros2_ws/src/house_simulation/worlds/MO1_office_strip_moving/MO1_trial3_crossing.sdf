@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="utf-8"?>
+<sdf version="1.9">
+  <world name="house">
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type="adiabatic"/>
+
+    <physics name="default_physics" default="1" type="ode">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1</real_time_factor>
+      <real_time_update_rate>1000</real_time_update_rate>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-apply-link-wrench-system" name="gz::sim::systems::ApplyLinkWrench"/>
+
+    <plugin filename="benchmark-moving-objects-system" name="benchmark::MovingObjects">
+      <format_version>1</format_version>
+      <topic>/benchmark/moving_objects/pose</topic>
+      <publish_period_ms>50</publish_period_ms>
+      <velocity_mode>pose_and_velocity</velocity_mode>
+      <turn_rate>1.000000</turn_rate>
+      <seed>5101</seed>
+      <!-- Trial 3: Early perpendicular crossing inside an open 16.0 m x 10.0 m room -->
+      <object>
+        <model>mo_crossing</model>
+        <mode>patrol</mode>
+        <speed>0.30</speed>
+        <phase_ns>0</phase_ns>
+        <cycle_ns>112000000000</cycle_ns>
+        <yaw_mode>heading</yaw_mode>
+        <yaw>1.570796</yaw>
+        <z>0.6100</z>
+        <waypoint x="-1.5" y="-4" dwell="0.0"/>
+        <waypoint x="-1.5" y="-3.9" dwell="15.0"/>
+        <waypoint x="-1.5" y="-3" dwell="1.0"/>
+        <waypoint x="-1.5" y="3.5" dwell="30.0"/>
+      </object>
+    </plugin>
+
+    <scene>
+      <ambient>0.72 0.72 0.72 1</ambient>
+      <background>0.95 0.95 0.95 1</background>
+      <shadows>false</shadows>
+      <grid>false</grid>
+      <origin_visual>false</origin_visual>
+    </scene>
+
+    <light name="sun" type="directional">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.3 0.2 -1</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="ground_link">
+        <pose>0.0 0.0 -0.025 0 0 0</pose>
+        <collision name="ground_collision">
+          <geometry><box><size>18.0 12.0 0.05</size></box></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="ground_visual">
+          <geometry><box><size>18.0 12.0 0.05</size></box></geometry>
+          <material><ambient>0.86 0.86 0.84 1</ambient><diffuse>0.86 0.86 0.84 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Open 8.4 m x 10.0 m room (x in [-8.0, 0.4]) leading through a 1.2 m doorway at x = 0.5 into a 7.4 m x 3.0 m hallway -->
+    <model name="room_structure">
+      <static>true</static>
+      <pose>0 0 0 0 0 0</pose>
+      <link name="structure_link">
+        <pose>0 0 0 0 0 0</pose>
+        <collision name="wall_n_col">
+          <pose>-3.8 5.1 1.0 0 0 0</pose>
+          <geometry><box><size>8.8 0.2 2.0</size></box></geometry>
+        </collision>
+        <visual name="wall_n_vis">
+          <pose>-3.8 5.1 1.0 0 0 0</pose>
+          <geometry><box><size>8.8 0.2 2.0</size></box></geometry>
+          <material><ambient>0.72 0.66 0.58 1</ambient><diffuse>0.72 0.66 0.58 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+        <collision name="wall_s_col">
+          <pose>-3.8 -5.1 1.0 0 0 0</pose>
+          <geometry><box><size>8.8 0.2 2.0</size></box></geometry>
+        </collision>
+        <visual name="wall_s_vis">
+          <pose>-3.8 -5.1 1.0 0 0 0</pose>
+          <geometry><box><size>8.8 0.2 2.0</size></box></geometry>
+          <material><ambient>0.72 0.66 0.58 1</ambient><diffuse>0.72 0.66 0.58 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+        <collision name="wall_w_col">
+          <pose>-8.1 0.0 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 10.0 2.0</size></box></geometry>
+        </collision>
+        <visual name="wall_w_vis">
+          <pose>-8.1 0.0 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 10.0 2.0</size></box></geometry>
+          <material><ambient>0.62 0.62 0.62 1</ambient><diffuse>0.62 0.62 0.62 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+        <collision name="div_n_col">
+          <pose>0.5 2.9 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 4.6 2.0</size></box></geometry>
+        </collision>
+        <visual name="div_n_vis">
+          <pose>0.5 2.9 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 4.6 2.0</size></box></geometry>
+          <material><ambient>0.72 0.66 0.58 1</ambient><diffuse>0.72 0.66 0.58 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+        <collision name="div_s_col">
+          <pose>0.5 -2.9 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 4.6 2.0</size></box></geometry>
+        </collision>
+        <visual name="div_s_vis">
+          <pose>0.5 -2.9 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 4.6 2.0</size></box></geometry>
+          <material><ambient>0.72 0.66 0.58 1</ambient><diffuse>0.72 0.66 0.58 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+        <collision name="hall_n_col">
+          <pose>4.4 1.6 1.0 0 0 0</pose>
+          <geometry><box><size>7.6 0.2 2.0</size></box></geometry>
+        </collision>
+        <visual name="hall_n_vis">
+          <pose>4.4 1.6 1.0 0 0 0</pose>
+          <geometry><box><size>7.6 0.2 2.0</size></box></geometry>
+          <material><ambient>0.72 0.66 0.58 1</ambient><diffuse>0.72 0.66 0.58 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+        <collision name="hall_s_col">
+          <pose>4.4 -1.6 1.0 0 0 0</pose>
+          <geometry><box><size>7.6 0.2 2.0</size></box></geometry>
+        </collision>
+        <visual name="hall_s_vis">
+          <pose>4.4 -1.6 1.0 0 0 0</pose>
+          <geometry><box><size>7.6 0.2 2.0</size></box></geometry>
+          <material><ambient>0.72 0.66 0.58 1</ambient><diffuse>0.72 0.66 0.58 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+        <collision name="wall_e_col">
+          <pose>8.1 0.0 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 3.0 2.0</size></box></geometry>
+        </collision>
+        <visual name="wall_e_vis">
+          <pose>8.1 0.0 1.0 0 0 0</pose>
+          <geometry><box><size>0.2 3.0 2.0</size></box></geometry>
+          <material><ambient>0.62 0.62 0.62 1</ambient><diffuse>0.62 0.62 0.62 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="mo_crossing">
+      <static>false</static>
+      <pose>-1.5 -4.0 0.6100 0 0 1.570796</pose>
+      <link name="body">
+        <gravity>false</gravity>
+        <inertial>
+          <mass>60.000</mass>
+          <inertia><ixx>5.425000</ixx><ixy>0</ixy><ixz>0</ixz><iyy>5.425000</iyy><iyz>0</iyz><izz>1.250000</izz></inertia>
+        </inertial>
+        <collision name="body_col">
+          <geometry><cylinder><radius>0.2500</radius><length>1.2000</length></cylinder></geometry>
+        </collision>
+        <visual name="body_vis">
+          <geometry><cylinder><radius>0.2500</radius><length>1.2000</length></cylinder></geometry>
+          <material><ambient>0.9 0.5 0.1 1</ambient><diffuse>0.9 0.5 0.1 1</diffuse><specular>0.05 0.05 0.05 1</specular></material>
+        </visual>
+      </link>
+    </model>
+
+    <include>
+      <uri>model://robodog</uri>
+      <name>robodog</name>
+      <pose>-6.0 0.0 0.01 0 0 0.0</pose>
+    </include>
+  </world>
+</sdf>
