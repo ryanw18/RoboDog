@@ -24,6 +24,10 @@ def generate_launch_description():
     model_path = AppendEnvironmentVariable(
         'GZ_SIM_RESOURCE_PATH', os.path.join(pkg_dir, 'models'))
 
+    # Lets gz find custom system plugins such as libbenchmark-moving-objects-system.so
+    plugin_path = AppendEnvironmentVariable(
+        'GZ_SIM_SYSTEM_PLUGIN_PATH', '/home/ryan/RoboDog/plugins/lib')
+
     motor_params = os.path.join(
         get_package_share_directory('robodog_control'), 'config', 'motor_params.yaml')
 
@@ -89,6 +93,7 @@ def generate_launch_description():
         DeclareLaunchArgument('world', default_value='house.sdf',
                               description='World file inside worlds/'),
         model_path,
+        plugin_path,
         gazebo,
         gazebo_headless,
         bridge,

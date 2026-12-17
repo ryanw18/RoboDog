@@ -32,10 +32,19 @@ def generate_launch_description():
     gui = LaunchConfiguration('gui')
     admittance = LaunchConfiguration('admittance')
     world = LaunchConfiguration('world')
+    initial_pose_x = LaunchConfiguration('initial_pose_x')
+    initial_pose_y = LaunchConfiguration('initial_pose_y')
+    initial_pose_yaw = LaunchConfiguration('initial_pose_yaw')
 
     args = [
         DeclareLaunchArgument('world', default_value='house.sdf',
                               description='World file inside worlds/'),
+        DeclareLaunchArgument('initial_pose_x', default_value='-3.1',
+                              description='AMCL initial pose x'),
+        DeclareLaunchArgument('initial_pose_y', default_value='3.45',
+                              description='AMCL initial pose y'),
+        DeclareLaunchArgument('initial_pose_yaw', default_value='0.0',
+                              description='AMCL initial pose yaw'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument(
             'map', default_value=os.path.join(pkg_dir, 'maps', 'house.yaml'),
@@ -49,11 +58,16 @@ def generate_launch_description():
                               description='Route Nav2 through the handle-force admittance controller'),
     ]
 
-    # Only collision_monitor has a cmd_vel_out_topic, so this rewrite touches nothing else.
+    # Only collision_monitor has cmd_vel_out_topic, and only amcl.initial_pose has x/y/yaw.
     nav2_params = RewrittenYaml(
         source_file=params_file,
-        param_rewrites={'cmd_vel_out_topic': PythonExpression(
-            ["'cmd_vel_nav_safe' if '", admittance, "' == 'true' else 'cmd_vel'"])},
+        param_rewrites={
+            'cmd_vel_out_topic': PythonExpression(
+                ["'cmd_vel_nav_safe' if '", admittance, "' == 'true' else 'cmd_vel'"]),
+            'x': initial_pose_x,
+            'y': initial_pose_y,
+            'yaw': initial_pose_yaw,
+        },
         convert_types=True)
 
     force_control = IncludeLaunchDescription(
