@@ -40,9 +40,14 @@ class Admittance:
         self.v = 0.0
         self.v_ceiling = 0.0
 
-    def update(self, v_nav: float, w_nav: float, f_hat: float, dt: float):
+    def update(self, v_nav: float, w_nav: float, f_hat: float, dt: float,
+               stop_active: bool = False):
         """Returns (v_cmd, w_cmd, f_used)."""
         p = self.p
+        if stop_active:
+            v_nav = 0.0
+            w_nav = 0.0
+            f_hat = min(f_hat, 0.0)
         if v_nav < 0.0:                      # back-up behaviors: don't interfere
             self.v = self.v_ceiling = v_nav
             return v_nav, w_nav, 0.0

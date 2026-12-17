@@ -13,6 +13,7 @@ Publishes /admittance_state (Float64MultiArray): [v_nav, v_cmd, w_nav, w_cmd, f_
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist, WrenchStamped
+from nav2_msgs.msg import CollisionMonitorState
 from std_msgs.msg import Float64MultiArray
 
 from robodog_control.admittance import Admittance, AdmittanceParams
@@ -28,6 +29,7 @@ class AdmittanceNode(Node):
             ('v_nav_const', -1.0),        # >= 0: drive straight at this speed, ignore Nav2
             ('straight_time', 12.0),      # [s] straight mode only: then v_nav -> 0 (walls!)
             ('nav_topic', '/cmd_vel_nav_safe'),
+            ('collision_state_topic', '/collision_monitor_state'),
             ('input_timeout_s', 0.5),
         ])
         g = {x.name: x.value for x in p}
@@ -41,10 +43,13 @@ class AdmittanceNode(Node):
         self.t_nav = None
         self.f_hat = 0.0
         self.t_f = None
+        self.collision_stop = False
         self.t_last = None
 
         self.create_subscription(Twist, g['nav_topic'], self.on_nav, 10)
         self.create_subscription(WrenchStamped, '/handle_force_est', self.on_force, 10)
+        self.create_subscription(
+            CollisionMonitorState, g['collision_state_topic'], self.on_collision_state, 10)
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.state_pub = self.create_publisher(Float64MultiArray, '/admittance_state', 10)
         self.create_timer(1.0 / g['rate_hz'], self.tick)
@@ -62,6 +67,9 @@ class AdmittanceNode(Node):
     def on_force(self, msg: WrenchStamped):
         self.f_hat = msg.wrench.force.x
         self.t_f = self.get_clock().now()
+
+    def on_collision_state(self, msg: CollisionMonitorState):
+        self.collision_stop = (msg.action_type == CollisionMonitorState.STOP)
 
     def fresh(self, t, now):
         return t is not None and (now - t).nanoseconds * 1e-9 <= self.timeout
@@ -87,7 +95,8 @@ class AdmittanceNode(Node):
             v_nav, w_nav = 0.0, 0.0          # Nav2 silent -> stop, like a stale cmd_vel
         f_hat = self.f_hat if self.fresh(self.t_f, now) else 0.0
 
-        v, w, f_used = self.ctrl.update(v_nav, w_nav, f_hat, dt)
+        v, w, f_used = self.ctrl.update(
+            v_nav, w_nav, f_hat, dt, stop_active=self.collision_stop)
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = v, w
         self.cmd_pub.publish(cmd)

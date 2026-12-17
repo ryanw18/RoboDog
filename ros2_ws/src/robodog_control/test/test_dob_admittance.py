@@ -98,3 +98,42 @@ def test_stop_is_rate_limited():
     for _ in range(20):
         v, _, _ = a.update(0.0, 0.0, 0.0, 0.02)
     assert v == 0.0                                    # stopped within 0.2 s
+
+
+def test_collision_stop_blocks_forward_push_when_stopped():
+    a = Admittance(AdmittanceParams(M=25, B=50, f_deadband=1.0, a_stop=0.75))
+    for _ in range(25):
+        v, w, f_used = a.update(0.2, 0.4, 30.0, 0.02, stop_active=True)
+        assert v == 0.0
+        assert w == 0.0
+        assert f_used == 0.0
+
+
+def test_collision_stop_halts_moving_robot_despite_forward_push():
+    a = Admittance(AdmittanceParams(M=25, B=50, f_deadband=1.0, a_stop=0.75))
+    for _ in range(500):
+        v, _, _ = a.update(0.2, 0.3, 0.0, 0.02)
+    assert v == pytest.approx(0.2, abs=1e-3)
+
+    # Stop triggers while user pushes forward: must still halt within v / a_stop + 1 tick
+    for _ in range(15):
+        v, w, f_used = a.update(0.2, 0.3, 30.0, 0.02, stop_active=True)
+        assert w == 0.0
+        assert f_used == 0.0
+    assert v == 0.0
+
+    # Once stop clears, normal admittance resumes
+    for _ in range(500):
+        v, w, _ = a.update(0.2, 0.3, 0.0, 0.02, stop_active=False)
+    assert v == pytest.approx(0.2, abs=1e-3)
+    assert w == pytest.approx(0.3, abs=1e-3)
+
+
+def test_collision_stop_allows_backward_pull_without_reversing():
+    a = Admittance(AdmittanceParams(M=25, B=50, f_deadband=1.0, a_stop=0.75))
+    for _ in range(500):
+        a.update(0.2, 0.0, 0.0, 0.02)
+    v, w, f_used = a.update(0.2, 0.3, -15.0, 0.02, stop_active=True)
+    assert w == 0.0
+    assert f_used == pytest.approx(-14.0)
+    assert 0.0 <= v < 0.2

@@ -9,7 +9,7 @@ install(
 )
 
 install(
-  PROGRAMS scripts/generate_map_from_sdf.py scripts/add_random_obstacles.py
+  PROGRAMS scripts/generate_map_from_sdf.py scripts/add_random_obstacles.py scripts/eval_moving_obstacles.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
