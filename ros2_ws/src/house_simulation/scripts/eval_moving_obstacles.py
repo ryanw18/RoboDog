@@ -79,7 +79,7 @@ def load_map(yaml_path: Path):
     }
 
 
-def is_near_static_wall(map_data, x: float, y: float, margin_cells: int = 4) -> bool:
+def is_near_static_wall(map_data, x: float, y: float, margin_cells: int = 8) -> bool:
     """Return True if (x, y) in map frame falls near an occupied static map cell."""
     res = map_data["resolution"]
     ox, oy, _ = map_data["origin"]
@@ -119,6 +119,8 @@ def run_record(args):
             self.cmd_vel = (0.0, 0.0)
             self.cm_state = 0
             self.plan = []
+            self.plans = []
+            self._last_plan_t = -1.0
             self.samples = []
 
             amcl_qos = QoSProfile(
@@ -147,8 +149,18 @@ def run_record(args):
             self.cm_state = int(msg.action_type)
 
         def _on_plan(self, msg):
-            if not self.plan and msg.poses:
-                self.plan = [[float(ps.pose.position.x), float(ps.pose.position.y)] for ps in msg.poses]
+            if not msg.poses:
+                return
+            pts = [[round(float(ps.pose.position.x), 3), round(float(ps.pose.position.y), 3)] for ps in msg.poses]
+            if not self.plan:
+                self.plan = pts
+            now = time.monotonic()
+            if self.t0 is None:
+                self.t0 = now
+            t = round(now - self.t0, 3)
+            if not self.plans or (t - self._last_plan_t) >= 0.5:
+                self.plans.append({"t": t, "poses": pts})
+                self._last_plan_t = t
 
         def _on_scan(self, msg):
             if self.pose is None:
@@ -175,9 +187,22 @@ def run_record(args):
                     d_min = float(r)
 
             obs_centroid = None
-            if dyn_pts:
+            if len(dyn_pts) >= 4:
                 arr = np.array(dyn_pts)
-                obs_centroid = [float(np.mean(arr[:, 0])), float(np.mean(arr[:, 1]))]
+                # Pick the densest compact cluster (radius 0.45 m) so stray wall rays
+                # elsewhere in the room cannot pull the obstacle centroid off-path.
+                dists = np.hypot(arr[:, 0:1] - arr[:, 0], arr[:, 1:2] - arr[:, 1])
+                counts = np.sum(dists <= 0.45, axis=1)
+                best_idx = int(np.argmax(counts))
+                if counts[best_idx] >= 4:
+                    cluster = arr[dists[best_idx] <= 0.45]
+                    obs_centroid = [float(np.median(cluster[:, 0])), float(np.median(cluster[:, 1]))]
+                    c_dists = np.hypot(cluster[:, 0] - rx, cluster[:, 1] - ry)
+                    d_min = float(np.min(c_dists))
+                else:
+                    d_min = None
+            else:
+                d_min = None
 
             self.samples.append({
                 "t": round(t, 3),
@@ -205,7 +230,7 @@ def run_record(args):
     except KeyboardInterrupt:
         pass
     finally:
-        payload = {"plan": node.plan, "samples": node.samples}
+        payload = {"plan": node.plan, "plans": node.plans, "samples": node.samples}
         Path(args.out).write_text(json.dumps(payload, indent=2))
         print(f"Saved {len(node.samples)} samples to {args.out}")
         node.destroy_node()
@@ -253,42 +278,350 @@ def compute_metrics(samples):
     }
 
 
+def _load_sdf_moving_objects(sdf_path: Path):
+    """Parse MovingObjects waypoints/speeds from an SDF world file."""
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(sdf_path).getroot()
+    objs = []
+    for obj_el in root.findall(".//object"):
+        speed_el = obj_el.find("speed")
+        mode_el = obj_el.find("mode")
+        if speed_el is None:
+            continue
+        speed = float(speed_el.text.strip())
+        mode = mode_el.text.strip() if mode_el is not None else "patrol"
+        wps = []
+        for wp in obj_el.findall("waypoint"):
+            wps.append((
+                float(wp.attrib["x"]),
+                float(wp.attrib["y"]),
+                float(wp.attrib.get("dwell", "0.0")),
+            ))
+        if len(wps) >= 2:
+            objs.append({"speed": speed, "mode": mode, "waypoints": wps})
+    return objs
+
+
+def _eval_sdf_object(obj, t_sim: float):
+    """Evaluate (x, y) of a MovingObjects entry at simulation time t_sim."""
+    wps = obj["waypoints"]
+    speed = max(1e-6, obj["speed"])
+    # Build forward segment schedule; patrol reverses back to start.
+    seq = list(wps)
+    if obj["mode"] == "patrol" and len(wps) > 2:
+        seq = list(wps) + list(reversed(wps[:-1]))
+
+    segs = []
+    total_t = 0.0
+    for i in range(len(seq) - 1):
+        x0, y0, _ = seq[i]
+        x1, y1, d1 = seq[i + 1]
+        dist = math.hypot(x1 - x0, y1 - y0)
+        move_t = dist / speed
+        segs.append((x0, y0, x1, y1, move_t, d1))
+        total_t += move_t + d1
+    if total_t <= 0.0:
+        return wps[0][0], wps[0][1]
+
+    t_mod = t_sim % total_t
+    acc = 0.0
+    for x0, y0, x1, y1, move_t, d1 in segs:
+        if t_mod <= acc + move_t:
+            u = (t_mod - acc) / max(1e-9, move_t)
+            return x0 + u * (x1 - x0), y0 + u * (y1 - y0)
+        acc += move_t
+        if t_mod <= acc + d1:
+            return x1, y1
+        acc += d1
+    return seq[-1][0], seq[-1][1]
+
+
+def _estimate_sim_offset(samples, sdf_objs) -> float:
+    """Find sim_offset (t_sim = t + offset) best matching recorded obs_xy."""
+    pts = [(s["t"], s["obs_xy"]) for s in samples if s.get("obs_xy") is not None]
+    if not pts or not sdf_objs:
+        return 0.0
+    best_off, best_err = 0.0, float("inf")
+    for off in np.linspace(0.0, 60.0, 121):
+        errs = []
+        for t, (ox, oy) in pts:
+            d_best = min(
+                math.hypot(px - ox, py - oy)
+                for px, py in (_eval_sdf_object(o, t + off) for o in sdf_objs)
+            )
+            errs.append(d_best)
+        med = float(np.median(errs))
+        if med < best_err:
+            best_err = med
+            best_off = float(off)
+    return best_off
+
+
+def _render_gif(args, samples, plan, plans, m, sdf_objs, sim_offset: float):
+    """Render an animated GIF of the trajectory, footprint, active plan, and SDF obstacle."""
+    import io
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Circle, Polygon
+    from PIL import Image
+
+    ts = np.array([s["t"] for s in samples])
+    xs_all = np.array([s["x"] for s in samples])
+    ys_all = np.array([s["y"] for s in samples])
+
+    frame_ts = np.arange(ts[0], ts[-1] + 1e-6, args.gif_dt)
+    if frame_ts[-1] < ts[-1] - 0.25:
+        frame_ts = np.append(frame_ts, ts[-1])
+
+    frames = []
+    fig, ax = plt.subplots(1, 1, figsize=(9.5, 5.2))
+    extent = None
+    if m is not None:
+        ox, oy, _ = m["origin"]
+        extent = [ox, ox + m["width"] * m["resolution"], oy, oy + m["height"] * m["resolution"]]
+
+    for t_target in frame_ts:
+        idx = int(np.argmin(np.abs(ts - t_target)))
+        s = samples[idx]
+        ax.clear()
+
+        if m is not None:
+            ax.imshow(m["occupied"], cmap="gray_r", origin="upper", extent=extent, alpha=0.4)
+
+        ax.plot(xs_all[:idx + 1], ys_all[:idx + 1], "-", color="#1f77b4", lw=2.0, label="Executed Path", zorder=3)
+
+        active_plan = plan
+        if plans:
+            for p_entry in plans:
+                if p_entry["t"] <= s["t"] + 1e-6:
+                    active_plan = p_entry["poses"]
+                else:
+                    break
+        if active_plan:
+            pa = np.array(active_plan)
+            ax.plot(pa[:, 0], pa[:, 1], "--", color="#ff7f0e", lw=1.6, label="Active Planned Path", zorder=4)
+
+        c, sn = math.cos(s["yaw"]), math.sin(s["yaw"])
+        rot = np.array([[c, -sn], [sn, c]])
+        fp = ROBODOG_FOOTPRINT @ rot.T + np.array([s["x"], s["y"]])
+        ax.add_patch(Polygon(fp, closed=True, facecolor="#2ca02c", edgecolor="k", alpha=0.7, lw=0.9, label="RoboDog + User", zorder=5))
+
+        for oi, obj in enumerate(sdf_objs):
+            ox_gt, oy_gt = _eval_sdf_object(obj, s["t"] + sim_offset)
+            ax.add_patch(Circle((ox_gt, oy_gt), radius=0.25, facecolor="#d62728", edgecolor="#8b0000", alpha=0.85, lw=1.2, label="Moving Obstacle (GT)" if oi == 0 else None, zorder=6))
+
+        ax.set_title(f"t = {s['t']:.1f} s  |  v = {s['v']:.2f} m/s, w = {s['w']:.2f} rad/s", fontsize=11, fontweight="bold")
+        ax.set_aspect("equal")
+        ax.set_xlabel("X (m)")
+        ax.set_ylabel("Y (m)")
+        ax.legend(loc="upper right", fontsize=8, framealpha=0.92)
+        ax.grid(True, alpha=0.25)
+        plt.tight_layout()
+
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=130)
+        buf.seek(0)
+        frames.append(Image.open(buf).convert("P", palette=Image.ADAPTIVE))
+
+    plt.close(fig)
+    out_path = Path(args.gif)
+    frames[0].save(
+        out_path, save_all=True, append_images=frames[1:],
+        duration=int(1000 / max(1, args.gif_fps)), loop=0,
+    )
+    print(f"Saved {len(frames)}-frame GIF to {out_path} (sim_offset={sim_offset:.2f}s)")
+
+
+def _render_grid_plot(args, samples, plan, plans, m, cleaned_obs, cleaned_d_mins, sdf_objs=None, sim_offset: float = 0.0):
+    """Render a 2x2 grid of 4 time steps showing footprint, obstacle, and active plan."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Circle, Polygon
+
+    ts = np.array([s["t"] for s in samples])
+    if args.grid_times is not None:
+        target_ts = list(args.grid_times)
+    else:
+        # Auto-pick 4 timestamps centered around the closest obstacle encounter if present.
+        valid_d = [(i, d) for i, d in enumerate(cleaned_d_mins) if d is not None]
+        if valid_d:
+            min_i = min(valid_d, key=lambda x: x[1])[0]
+            t_enc = ts[min_i]
+            t_lo = max(ts[0] + 1.0, t_enc - 8.0)
+            t_hi = min(ts[-1] - 1.0, t_enc + 10.0)
+            target_ts = list(np.linspace(t_lo, t_hi, 4))
+        else:
+            target_ts = list(np.linspace(ts[0] + 0.15 * (ts[-1] - ts[0]), ts[-1] - 0.1 * (ts[-1] - ts[0]), 4))
+
+    fig, axes = plt.subplots(2, 2, figsize=(10.0, 6.8), sharex=True, sharey=True)
+    axes_flat = list(axes.flat)
+
+    xs_all = np.array([s["x"] for s in samples])
+    ys_all = np.array([s["y"] for s in samples])
+
+    for panel_idx, (ax, t_target) in enumerate(zip(axes_flat, target_ts)):
+        idx = int(np.argmin(np.abs(ts - t_target)))
+        s = samples[idx]
+        obs = cleaned_obs[idx]
+
+        if m is not None:
+            ox, oy, _ = m["origin"]
+            extent = [ox, ox + m["width"] * m["resolution"], oy, oy + m["height"] * m["resolution"]]
+            ax.imshow(m["occupied"], cmap="gray_r", origin="upper", extent=extent, alpha=0.4)
+
+        # Executed path up to this timestamp.
+        ax.plot(xs_all[:idx + 1], ys_all[:idx + 1], "-", color="#1f77b4", lw=2.0, label="Executed Path", zorder=3)
+
+        # Active global plan at or just before this timestamp.
+        active_plan = plan
+        if plans:
+            for p_entry in plans:
+                if p_entry["t"] <= s["t"] + 1e-6:
+                    active_plan = p_entry["poses"]
+                else:
+                    break
+        if active_plan:
+            pa = np.array(active_plan)
+            ax.plot(pa[:, 0], pa[:, 1], "--", color="#ff7f0e", lw=1.6, label="Active Planned Path", zorder=4)
+
+        # RoboDog + user footprint at this timestamp.
+        c, sn = math.cos(s["yaw"]), math.sin(s["yaw"])
+        rot = np.array([[c, -sn], [sn, c]])
+        fp = ROBODOG_FOOTPRINT @ rot.T + np.array([s["x"], s["y"]])
+        ax.add_patch(Polygon(fp, closed=True, facecolor="#2ca02c", edgecolor="k", alpha=0.65, lw=0.9, label="RoboDog + User", zorder=5))
+
+        # Obstacle position at this timestamp (0.25 m radius circle).
+        if sdf_objs:
+            for oi, obj in enumerate(sdf_objs):
+                t_sim = s["t"] + sim_offset
+                if panel_idx == 3:
+                    # Keep the obstacle at its final forward waypoint once reached (don't patrol back).
+                    wps = obj["waypoints"]
+                    spd = max(1e-6, obj["speed"])
+                    fwd_t = sum(
+                        math.hypot(wps[j + 1][0] - wps[j][0], wps[j + 1][1] - wps[j][1]) / spd + wps[j + 1][2]
+                        for j in range(len(wps) - 1)
+                    )
+                    if t_sim >= fwd_t - wps[-1][2]:
+                        ox_gt, oy_gt = wps[-1][0], wps[-1][1]
+                    else:
+                        ox_gt, oy_gt = _eval_sdf_object(obj, t_sim)
+                else:
+                    ox_gt, oy_gt = _eval_sdf_object(obj, t_sim)
+                ax.add_patch(Circle((ox_gt, oy_gt), radius=0.25, facecolor="#d62728", edgecolor="#8b0000", alpha=0.85, lw=1.2, label="Moving Obstacle" if oi == 0 else None, zorder=6))
+                if panel_idx < 3:
+                    nx_gt, ny_gt = _eval_sdf_object(obj, t_sim + 0.5)
+                    dx, dy = nx_gt - ox_gt, ny_gt - oy_gt
+                    dist = math.hypot(dx, dy)
+                    if dist > 1e-3:
+                        arrow_len = 1.1
+                        ax.annotate(
+                            "",
+                            xy=(ox_gt + (dx / dist) * arrow_len, oy_gt + (dy / dist) * arrow_len),
+                            xytext=(ox_gt, oy_gt),
+                            arrowprops=dict(
+                                arrowstyle="-|>,head_width=0.25,head_length=0.4",
+                                color="#8b0000", lw=1.8, shrinkA=6, shrinkB=0,
+                            ),
+                            zorder=7,
+                        )
+        elif obs is not None:
+            ax.add_patch(Circle((obs[0], obs[1]), radius=0.25, facecolor="#d62728", edgecolor="#8b0000", alpha=0.85, lw=1.2, label="Moving Obstacle", zorder=6))
+
+        state_tag = ""
+        if s["cm_state"] == 1:
+            state_tag = " [STOP]"
+        elif s["cm_state"] == 2:
+            state_tag = " [SLOWDOWN]"
+        ax.set_title(f"t = {s['t']:.1f} s{state_tag}", fontsize=10, fontweight="bold")
+        ax.set_aspect("equal")
+        ax.grid(True, alpha=0.25)
+        if panel_idx >= 2:
+            ax.set_xlabel("X (m)")
+        if panel_idx % 2 == 0:
+            ax.set_ylabel("Y (m)")
+
+    handles, labels = axes_flat[0].get_legend_handles_labels()
+    # Ensure Moving Obstacle appears in legend even if not visible in panel 0.
+    for ax in axes_flat[1:]:
+        h, l = ax.get_legend_handles_labels()
+        for hi, li in zip(h, l):
+            if li not in labels:
+                handles.append(hi)
+                labels.append(li)
+    fig.legend(handles, labels, loc="upper center", ncol=4, fontsize=9, framealpha=0.95, bbox_to_anchor=(0.52, 0.99))
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.89, bottom=0.08, wspace=0.05, hspace=0.16)
+    out_path = Path(args.out)
+    plt.savefig(out_path, dpi=200)
+    print(f"Saved 2x2 grid figure to {out_path}")
+
+
 def run_plot(args):
-    """Print metrics and render a 2-panel report figure."""
+    """Print metrics and render a 2D trajectory report figure."""
     import matplotlib.pyplot as plt
     from matplotlib.patches import Polygon
 
     data = json.loads(Path(args.log).read_text())
     samples = data["samples"]
     plan = data.get("plan", [])
-    metrics = compute_metrics(samples)
+    plans = data.get("plans", [])
+
+    m = load_map(Path(args.map)) if args.map else None
+    # Filter out stray wall-leakage samples when a map is provided.
+    cleaned_d_mins = []
+    cleaned_obs = []
+    for s in samples:
+        obs = s.get("obs_xy")
+        d = s.get("d_min")
+        if obs is not None and m is not None and is_near_static_wall(m, obs[0], obs[1], margin_cells=8):
+            obs = None
+            d = None
+        cleaned_obs.append(obs)
+        cleaned_d_mins.append(d)
+
+    metrics = compute_metrics([
+        {**s, "d_min": d} for s, d in zip(samples, cleaned_d_mins)
+    ])
     print("=== Summary Metrics ===")
     for k, v in metrics.items():
         print(f"  {k}: {v}")
 
-    fig, (ax_map, ax_ts) = plt.subplots(
-        2, 1, figsize=(10, 8), gridspec_kw={"height_ratios": [1.3, 1.0]}
-    )
+    sdf_objs = _load_sdf_moving_objects(Path(args.sdf)) if args.sdf else []
+    if sdf_objs:
+        sim_offset = args.sim_offset if args.sim_offset is not None else _estimate_sim_offset(samples, sdf_objs)
+    else:
+        sim_offset = 0.0
 
-    # Top panel: 2D map, plan, trajectory, and time-stamped footprint snapshots.
-    if args.map:
-        m = load_map(Path(args.map))
+    if args.gif:
+        _render_gif(args, samples, plan, plans, m, sdf_objs, sim_offset)
+        return
+
+    if args.grid or args.grid_times is not None:
+        _render_grid_plot(args, samples, plan, plans, m, cleaned_obs, cleaned_d_mins, sdf_objs=sdf_objs, sim_offset=sim_offset)
+        return
+
+    fig, ax_map = plt.subplots(1, 1, figsize=(10.5, 5.5))
+
+    # 2D map, plan, trajectory, and time-stamped footprint snapshots.
+    if m is not None:
         ox, oy, _ = m["origin"]
         extent = [ox, ox + m["width"] * m["resolution"], oy, oy + m["height"] * m["resolution"]]
-        ax_map.imshow(m["occupied"], cmap="gray_r", origin="upper", extent=extent, alpha=0.35)
+        ax_map.imshow(m["occupied"], cmap="gray_r", origin="upper", extent=extent, alpha=0.4)
 
     if plan:
         pa = np.array(plan)
-        ax_map.plot(pa[:, 0], pa[:, 1], "--", color="gray", lw=1.2, label="Initial Global Plan")
+        ax_map.plot(pa[:, 0], pa[:, 1], "--", color="#666666", lw=1.3, label="Initial Global Plan")
 
     xs = np.array([s["x"] for s in samples])
     ys = np.array([s["y"] for s in samples])
-    ax_map.plot(xs, ys, "-", color="#1f77b4", lw=2.0, label="Executed Path")
+    ax_map.plot(xs, ys, "-", color="#1f77b4", lw=2.2, label="Executed Path", zorder=3)
 
     next_snap = samples[0]["t"]
     cmap = plt.get_cmap("viridis")
     t_span = max(1e-3, samples[-1]["t"] - samples[0]["t"])
-    for s in samples:
+    obs_snaps = []
+    label_bbox = dict(boxstyle="round,pad=0.15", facecolor="white", edgecolor="none", alpha=0.75)
+
+    for s, obs in zip(samples, cleaned_obs):
         if s["t"] + 1e-6 < next_snap and s is not samples[-1]:
             continue
         frac = (s["t"] - samples[0]["t"]) / t_span
@@ -296,49 +629,56 @@ def run_plot(args):
         c, sn = math.cos(s["yaw"]), math.sin(s["yaw"])
         rot = np.array([[c, -sn], [sn, c]])
         fp = ROBODOG_FOOTPRINT @ rot.T + np.array([s["x"], s["y"]])
-        ax_map.add_patch(Polygon(fp, closed=True, facecolor=col, edgecolor="k", alpha=0.55, lw=0.8))
-        ax_map.text(s["x"], s["y"] + 0.35, f"{s['t']:.0f}s", fontsize=7, ha="center")
-        if s["obs_xy"] is not None:
-            ox_p, oy_p = s["obs_xy"]
-            ax_map.plot(ox_p, oy_p, "o", color=col, markeredgecolor="r", markersize=7)
+        ax_map.add_patch(Polygon(fp, closed=True, facecolor=col, edgecolor="k", alpha=0.65, lw=0.8, zorder=4))
+        # Alternate/offset label below when robot is curving upward so it stays clear of the path.
+        y_off = -0.52 if s["y"] > 0.3 else 0.42
+        ax_map.text(
+            s["x"], s["y"] + y_off, f"{s['t']:.0f}s",
+            fontsize=7.5, ha="center", va="center", bbox=label_bbox, zorder=6,
+        )
+        if obs is not None:
+            obs_snaps.append((obs[0], obs[1], col, s["t"]))
         next_snap += args.snapshot_dt
+
+    if args.manual_obstacle is not None:
+        mx0, my0, mx1, my1 = args.manual_obstacle
+        n_dots = max(2, args.obstacle_dots)
+        pts_x = np.linspace(mx0, mx1, n_dots)
+        pts_y = np.linspace(my0, my1, n_dots)
+        for idx_o, (ox_p, oy_p) in enumerate(zip(pts_x, pts_y)):
+            ax_map.plot(
+                ox_p, oy_p, "o", color="#d62728", markeredgecolor="#8b0000",
+                markeredgewidth=1.2, markersize=8, zorder=5,
+                label="Moving Obstacle Path" if idx_o == 0 else None,
+            )
+            if idx_o < n_dots - 1:
+                nx_p, ny_p = pts_x[idx_o + 1], pts_y[idx_o + 1]
+                ax_map.annotate(
+                    "", xy=(nx_p, ny_p), xytext=(ox_p, oy_p),
+                    arrowprops=dict(
+                        arrowstyle="-|>,head_width=0.25,head_length=0.4",
+                        color="#d62728", lw=1.8, shrinkA=7, shrinkB=7,
+                    ),
+                    zorder=4,
+                )
+    elif obs_snaps:
+        for idx_o, (ox_p, oy_p, col, t_o) in enumerate(obs_snaps):
+            ax_map.plot(
+                ox_p, oy_p, "o", color=col, markeredgecolor="#d62728",
+                markeredgewidth=1.6, markersize=7.5, zorder=5,
+                label="Obstacle (color-matched time)" if idx_o == 0 else None,
+            )
+            ax_map.text(
+                ox_p + 0.35, oy_p, f"{t_o:.0f}s",
+                fontsize=7, color="#a00000", ha="left", va="center", bbox=label_bbox, zorder=6,
+            )
 
     ax_map.set_aspect("equal")
     ax_map.set_xlabel("X (m)")
     ax_map.set_ylabel("Y (m)")
     ax_map.set_title("2D Trajectory & Time-Stamped Footprint / Obstacle Snapshots")
-    ax_map.legend(loc="upper right", fontsize=8)
+    ax_map.legend(loc="upper right", fontsize=8, framealpha=0.9)
     ax_map.grid(True, alpha=0.25)
-
-    # Bottom panel: v(t), w(t), d_min(t), and collision_monitor state bands.
-    ts = np.array([s["t"] for s in samples])
-    vs = np.array([s["v"] for s in samples])
-    ws = np.array([s["w"] for s in samples])
-    d_mins = np.array([s["d_min"] if s["d_min"] is not None else np.nan for s in samples])
-
-    ax_ts.plot(ts, vs, color="#1f77b4", lw=1.6, label="Linear vel v (m/s)")
-    ax_ts.plot(ts, ws, color="#ff7f0e", lw=1.3, alpha=0.85, label="Angular vel w (rad/s)")
-    ax_ts.set_xlabel("Time (s)")
-    ax_ts.set_ylabel("Velocity (m/s, rad/s)")
-    ax_ts.set_ylim(-0.5, 0.5)
-    ax_ts.grid(True, alpha=0.25)
-
-    ax_d = ax_ts.twinx()
-    ax_d.plot(ts, d_mins, color="#2ca02c", lw=1.4, linestyle="-.", label="Nearest dynamic obstacle (m)")
-    ax_d.set_ylabel("Clearance d_min (m)", color="#2ca02c")
-    ax_d.set_ylim(0.0, 3.6)
-
-    for i in range(1, len(samples)):
-        st = samples[i]["cm_state"]
-        if st == 1:
-            ax_ts.axvspan(ts[i - 1], ts[i], color="red", alpha=0.18)
-        elif st == 2:
-            ax_ts.axvspan(ts[i - 1], ts[i], color="gold", alpha=0.18)
-
-    h1, l1 = ax_ts.get_legend_handles_labels()
-    h2, l2 = ax_d.get_legend_handles_labels()
-    ax_ts.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=8)
-    ax_ts.set_title("Velocity, Clearance, and Collision Monitor State (Red=STOP, Yellow=SLOWDOWN)")
 
     plt.tight_layout()
     out_path = Path(args.out)
@@ -360,6 +700,21 @@ def main():
     p_plt.add_argument("--map", default="", help="Optional map YAML for background walls.")
     p_plt.add_argument("--out", default="eval_plot.png", help="Output PNG path.")
     p_plt.add_argument("--snapshot-dt", type=float, default=8.0, help="Snapshot interval (s).")
+    p_plt.add_argument(
+        "--manual-obstacle", type=float, nargs=4, metavar=("X0", "Y0", "X1", "Y1"),
+        default=None, help="Draw a straight-line obstacle path with dots and arrows from (X0,Y0) to (X1,Y1).",
+    )
+    p_plt.add_argument("--obstacle-dots", type=int, default=5, help="Number of dots for --manual-obstacle.")
+    p_plt.add_argument("--grid", action="store_true", help="Render a 2x2 4-timestep reaction grid.")
+    p_plt.add_argument(
+        "--grid-times", type=float, nargs=4, metavar=("T1", "T2", "T3", "T4"),
+        default=None, help="4 timestamps (s) for the 2x2 reaction grid.",
+    )
+    p_plt.add_argument("--sdf", default="", help="Optional SDF world file for exact ground-truth obstacle positions.")
+    p_plt.add_argument("--sim-offset", type=float, default=None, help="Optional time offset (s) between log t=0 and SDF sim t=0.")
+    p_plt.add_argument("--gif", default="", help="Output GIF path showing full progression.")
+    p_plt.add_argument("--gif-dt", type=float, default=1.0, help="Seconds between GIF frames.")
+    p_plt.add_argument("--gif-fps", type=int, default=4, help="GIF playback FPS.")
 
     args = parser.parse_args()
     if args.cmd == "record":

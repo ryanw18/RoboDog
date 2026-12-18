@@ -6,3 +6,4 @@ __pycache__/
 .pytest_cache/
 bags/
 bags.tgz
+MOVING_OBSTACLES_PLAN.md
